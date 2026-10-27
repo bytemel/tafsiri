@@ -125,7 +125,7 @@ Source text: `store/privacy-policy.md`.
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 0.3.1 | 2026-10-27 | Real-time: hears the meeting with Chrome's on-device speech recogniser, so words and their translation appear as people speak instead of 5 to 8 seconds later. 16 spoken languages (was 5). Gemini Nano stays as the fallback. Always opens in Hear audio. | Ready to upload |
+| 0.3.1 | 2026-10-27 | Real-time: hears the meeting with Chrome's on-device speech recogniser, so words and their translation appear as people speak instead of 5 to 8 seconds later. 16 spoken languages (was 5). Gemini Nano stays as the fallback. The Read captions tab is gone: captions are used only on computers that cannot hear audio. | Ready to upload |
 | 0.3.0 | 2026-10-26 | Fixes the live audio mode on real calls: soft voices were never heard, Gemini Nano could hang silently, and it could invent lines. Declares the languages Chrome 155 now requires; drops Swahili and other languages Chrome no longer writes. Translation is now the main line, the original a small grey line under it. Shows how much speech it heard. | Live 2026-10-26 |
 | 0.2.0 | 2026-10-12 | Hears the meeting audio (no captions needed) with automatic language detection; Swahili and other languages through Chrome's built-in AI; subtitle view with the newest lines large. | Live 2026-10-13 |
 | 0.1.0 | 2026-10-12 | First build: reads meeting captions, floating window, picture in picture. Not submitted. | Not submitted |

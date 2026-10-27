@@ -402,6 +402,9 @@
     ui.pair.title = mode() === 'audio' ? 'Hearing audio' : 'Reading captions';
     ui.controls.hidden = running && !showControls;
     ui.summary.hidden = !running || showControls;
+    // Hearing the meeting is the product (Tim, 2026-10-27): no Read captions tab. Captions are
+    // used by themselves only on a computer that cannot hear audio at all.
+    ui.mode.hidden = true;
     ui.modeAudio.setAttribute('aria-pressed', String(mode() === 'audio'));
     ui.modeCaptions.setAttribute('aria-pressed', String(mode() === 'captions'));
     ui.modeAudio.disabled = !audioOk();
