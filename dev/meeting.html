@@ -76,15 +76,18 @@
       src.connect(dest);
       src.start();
       src.onended = () => setTimeout(() => devListener && devListener.stop('The test clip ended.'), 20000);
+      const handlers = {
+        playback: false,
+        onLine: (line) => dispatch({ type: 'audio-line', ...line }),
+        onState: (s) => dispatch({ type: 'audio-state', ...s }),
+        onStats: (s) => dispatch({ type: 'audio-stats', ...s }),
+      };
       try {
-        devListener = await TafsiriListener.startListening(dest.stream, {
-          workletUrl: '../extension/audio-worklet.js',
-          spokenHint: msg.spokenHint,
-          playback: false,
-          onLine: (line) => dispatch({ type: 'audio-line', ...line }),
-          onState: (s) => dispatch({ type: 'audio-state', ...s }),
-          onStats: (s) => dispatch({ type: 'audio-stats', ...s }),
-        });
+        // Same choice as offscreen.js: the live recogniser when Chrome has the pack.
+        const live = msg.lang && (await TafsiriSpeech.speechAvailability(msg.lang)) === 'available';
+        devListener = live
+          ? await TafsiriSpeech.startStreaming(dest.stream, { lang: msg.lang, ...handlers })
+          : await TafsiriListener.startListening(dest.stream, { workletUrl: '../extension/audio-worklet.js', spokenHint: msg.spokenHint, ...handlers });
         return { ok: true };
       } catch (e) {
         return { ok: false, code: e.code || 'error', message: e.message };
@@ -94,6 +97,7 @@
   </script>
   <script src="../extension/lib/segmenter.js"></script>
   <script src="../extension/lib/listener.js"></script>
+  <script src="../extension/lib/speech.js"></script>
   <script src="../extension/lib/text.js"></script>
   <script src="../extension/lib/tracker.js"></script>
   <script src="../extension/lib/chunks.js"></script>

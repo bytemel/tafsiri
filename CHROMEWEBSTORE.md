@@ -20,8 +20,8 @@ Free live translation for Google Meet, Teams and Zoom on the web. Hears the meet
 Tafsiri shows live translated subtitles for the online meeting you are in, in a small window you can place anywhere on your screen.
 
 What it does
-Hears the meeting tab and writes down what each person says, in the language they speak, then translates it into your language a few seconds later.
-Understands English, Spanish, German, French and Japanese speech, and detects which one is spoken by itself.
+Hears the meeting tab and shows what each person says translated into your language as they speak, all on your computer.
+Understands Chinese, English, French, German, Hindi, Indonesian, Italian, Japanese, Korean, Polish, Portuguese, Russian, Spanish, Thai, Turkish and Vietnamese speech.
 Translates into about 40 languages with Chrome's built-in translator.
 The translation is the big line; the speaker's own words sit under it, small and grey, so the two never look alike.
 Shows the newest lines large and keeps older lines small, so long speeches stay readable.
@@ -125,16 +125,17 @@ Source text: `store/privacy-policy.md`.
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 0.3.0 | 2026-10-26 | Fixes the live audio mode on real calls: soft voices were never heard, Gemini Nano could hang silently, and it could invent lines. Declares the languages Chrome 155 now requires; drops Swahili and other languages Chrome no longer writes. Translation is now the main line, the original a small grey line under it. Shows how much speech it heard. | Ready to upload |
+| 0.3.1 | 2026-10-27 | Real-time: hears the meeting with Chrome's on-device speech recogniser, so words and their translation appear as people speak instead of 5 to 8 seconds later. 16 spoken languages (was 5). Gemini Nano stays as the fallback. Always opens in Hear audio. | Ready to upload |
+| 0.3.0 | 2026-10-26 | Fixes the live audio mode on real calls: soft voices were never heard, Gemini Nano could hang silently, and it could invent lines. Declares the languages Chrome 155 now requires; drops Swahili and other languages Chrome no longer writes. Translation is now the main line, the original a small grey line under it. Shows how much speech it heard. | Live 2026-10-26 |
 | 0.2.0 | 2026-10-12 | Hears the meeting audio (no captions needed) with automatic language detection; Swahili and other languages through Chrome's built-in AI; subtitle view with the newest lines large. | Live 2026-10-13 |
 | 0.1.0 | 2026-10-12 | First build: reads meeting captions, floating window, picture in picture. Not submitted. | Not submitted |
 
 ## Review Notes
 
 ### Known Issues / Limitations
-- Hearing audio needs Chrome's built-in AI model (Gemini Nano), which runs only on computers with enough memory
-  and disk. Elsewhere the extension falls back to reading the meeting's captions.
-- Subtitles lag speech by about 5 seconds.
+- Hearing audio needs Chrome's on-device speech recogniser (a speech pack per language, fetched on first use)
+  or Gemini Nano. Elsewhere the extension falls back to reading the meeting's captions.
+- The speech recogniser writes no punctuation, so long speeches are split by length, not by sentence.
 - Chrome asks for one click on the toolbar icon per tab before it allows hearing that tab.
 
 ### Rejection History

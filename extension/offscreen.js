@@ -1,5 +1,5 @@
 // Offscreen document: holds the meeting tab's audio stream while Tafsiri listens, and reports each
-// transcribed line to the background, which forwards it to the overlay on that tab. Every report
+// heard line to the background, which forwards it to the overlay on that tab. Every report
 // carries the overlay's generation number, so the overlay can drop news from an older start.
 let current = null; // { tabId, gen, listener, stream }
 
@@ -7,7 +7,7 @@ function report(state, msg) {
   chrome.runtime.sendMessage({ ...msg, target: 'background', tabId: state.tabId, gen: state.gen }).catch(() => {});
 }
 
-async function start({ streamId, tabId, gen, spokenHint }) {
+async function start({ streamId, tabId, gen, spokenHint, lang }) {
   stop();
   const st = { tabId, gen, listener: null, stream: null };
   current = st;
@@ -17,13 +17,19 @@ async function start({ streamId, tabId, gen, spokenHint }) {
       video: false,
     });
     if (current !== st) throw new Error('stopped');
-    const listener = await TafsiriListener.startListening(st.stream, {
-      workletUrl: chrome.runtime.getURL('audio-worklet.js'),
-      spokenHint,
+    const handlers = {
       onLine: (line) => report(st, { type: 'audio-line', ...line }),
       onState: (s) => report(st, { type: 'audio-state', ...s }),
       onStats: (s) => report(st, { type: 'audio-stats', ...s }),
-    });
+    };
+    // Chrome's live speech recogniser when it has this language's pack; Gemini Nano otherwise.
+    let listener = null;
+    if (lang && (await TafsiriSpeech.speechAvailability(lang)) === 'available') {
+      try {
+        listener = await TafsiriSpeech.startStreaming(st.stream, { lang, ...handlers });
+      } catch {}
+    }
+    if (!listener) listener = await TafsiriListener.startListening(st.stream, { workletUrl: chrome.runtime.getURL('audio-worklet.js'), spokenHint, ...handlers });
     // A stop that arrived while the model was loading wins.
     if (current !== st) {
       listener.stop();
@@ -64,7 +70,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const live = mine && !!current.listener;
     if (live) {
       if (msg.gen != null) current.gen = msg.gen;
-      current.listener.setOptions({ spokenHint: msg.spokenHint });
+      current.listener.setOptions({ spokenHint: msg.spokenHint, lang: msg.lang });
       report(current, { type: 'audio-state', state: 'listening' });
     }
     sendResponse(live);

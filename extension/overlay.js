@@ -1,7 +1,8 @@
 // Content script: the floating Tafsiri window on top of the meeting. Drag it by the title bar,
 // resize it from the corner, minimise it, or pop it out into an always-on-top picture-in-picture
-// window. Speech comes from the tab's audio (heard by Gemini Nano in the offscreen listener) or from
-// the meeting's captions (captions.js). Translation uses Chrome's on-device Translator API, and
+// window. Speech comes from the tab's audio (heard live by Chrome's on-device speech recogniser, or
+// by Gemini Nano where Chrome lacks that language's speech pack) or from the meeting's captions
+// (captions.js). Translation uses Chrome's on-device Translator API, and
 // Gemini Nano for languages the translator lacks where Chrome lets Nano write them.
 (() => {
   if (typeof window.__tafsiriOverlayStop === 'function') window.__tafsiriOverlayStop();
@@ -18,7 +19,12 @@
   const NANO_LANGS = ['sw', 'am', 'ha', 'yo', 'ig', 'zu', 'xh', 'so', 'rw', 'lg', 'af', 'fa', 'ur', 'ms', 'fil'];
   // Spoken languages Gemini Nano hears as audio (same list as lib/listener.js).
   const HEARD = ['en', 'es', 'de', 'fr', 'ja'];
-  const heardNames = () => HEARD.map(nameOf).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  // Chrome's live speech recogniser, on this computer. Chrome 155 (2026-10-27) has packs for 16 of
+  // the languages above; which ones is checked at runtime.
+  const SR = self.SpeechRecognition || self.webkitSpeechRecognition;
+  const speechLangs = new Map(); // language -> 'available' | 'downloadable' | 'downloading'
+  const listNames = (codes) => codes.map(nameOf).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  const heardNames = () => listNames(speechLangs.size ? [...speechLangs.keys()] : HEARD);
   const SIZES = [14, 15, 17, 19, 22, 26];
   const CHUNK_CHARS = 170;
   const MIN_W = 280;
@@ -212,6 +218,12 @@
   const mode = () => settings.mode || 'captions';
   const nanoTextOk = () => nano.text !== 'unavailable';
   const nanoAudioOk = () => nano.audio !== 'unavailable';
+  const audioOk = () => speechLangs.size > 0 || nanoAudioOk();
+  // The spoken language when Chrome can hear it live, else '' (Gemini Nano listens instead).
+  const speechLang = () => {
+    const l = (settings.from || '').split('-')[0];
+    return speechLangs.has(l) ? l : '';
+  };
 
   // ---------- geometry ----------
 
@@ -364,12 +376,16 @@
     limitSpoken();
   }
 
-  // Hearing audio, Gemini Nano only understands a few spoken languages; grey out the rest.
+  // Hearing audio, only some spoken languages are understood; grey out the rest. The live
+  // recogniser needs to be told the language, so Auto detect is only left for Gemini Nano.
   function limitSpoken() {
     const audio = mode() === 'audio';
-    for (const o of ui.from.options) o.disabled = audio && o.value !== 'auto' && !HEARD.includes(o.value.split('-')[0]);
-    if (audio && settings.from !== 'auto' && !HEARD.includes(settings.from.split('-')[0])) {
-      ui.from.value = settings.from = 'auto';
+    const live = speechLangs.size > 0;
+    const ok = (v) => (v === 'auto' ? !live : live ? speechLangs.has(v.split('-')[0]) : HEARD.includes(v.split('-')[0]));
+    for (const o of ui.from.options) o.disabled = audio && !ok(o.value);
+    if (audio && !ok(settings.from)) {
+      const base = (navigator.language || 'en').split('-')[0];
+      ui.from.value = settings.from = live ? (speechLangs.has(base) ? base : speechLangs.has('en') ? 'en' : [...speechLangs.keys()][0]) : 'auto';
       saveSettings();
     }
   }
@@ -388,10 +404,10 @@
     ui.summary.hidden = !running || showControls;
     ui.modeAudio.setAttribute('aria-pressed', String(mode() === 'audio'));
     ui.modeCaptions.setAttribute('aria-pressed', String(mode() === 'captions'));
-    ui.modeAudio.disabled = !nanoAudioOk();
-    ui.modeAudio.title = nanoAudioOk()
+    ui.modeAudio.disabled = !audioOk();
+    ui.modeAudio.title = audioOk()
       ? 'Listen to the meeting sound. No captions needed.'
-      : "Needs Gemini Nano, Chrome's on-device AI, which this computer does not have.";
+      : "Needs Chrome's on-device speech recognition or Gemini Nano, which this computer does not have.";
     ui.modeCaptions.title = "Read the meeting's own captions. Turn them on in the meeting.";
   }
 
@@ -612,10 +628,15 @@
   }
 
   function schedule(turn, delay) {
-    // Nano is slower, so wait a little longer for the words to settle.
-    const wait = delay ?? (turn.engine === 'nano' ? 900 : 250);
+    // While words keep coming, translate every so often instead of waiting for a pause, so the
+    // translation keeps up with the speaker. Nano is slower, so give it longer.
+    if (delay == null && turn.timer) return;
+    const wait = delay ?? (turn.engine === 'nano' ? 900 : 300);
     clearTimeout(turn.timer);
-    turn.timer = setTimeout(() => translateTurn(turn), wait);
+    turn.timer = setTimeout(() => {
+      turn.timer = null;
+      translateTurn(turn);
+    }, wait);
   }
 
   function retranslateAll() {
@@ -753,7 +774,7 @@
         steps = ["Click the Tafsiri icon in Chrome's toolbar (pin it from the puzzle-piece menu), or press Alt+Shift+T."];
       } else if (audioState === 'listening') {
         title = 'Listening';
-        steps = ['Translations appear a few seconds after someone speaks.'];
+        steps = [speechLang() ? 'Translations appear as people speak.' : 'Translations appear a few seconds after someone speaks.'];
         // Proof of life, so "nothing happens" can be told apart from "nobody spoke".
         const st = audioStats;
         if (st && st.heard) {
@@ -858,6 +879,17 @@
 
   function onAudioLine(line) {
     if (!running || mode() !== 'audio' || stale(line)) return;
+    // The live recogniser sends the same line again and again as it grows, then once as final.
+    if (line.key) {
+      const id = `s${line.key}`;
+      const turn = turns.get(id) || newTurn(id, { heardLang: line.lang || null });
+      turn.text = line.text;
+      turn.final = !!line.final;
+      paint(turn);
+      schedule(turn, line.final ? 0 : undefined);
+      if (!line.final) quietLater(turn);
+      return;
+    }
     const lang = line.lang || null;
     const joins = audioTurn && turns.has(audioTurn.id) && line.startMs - audioTurn.endMs < 1500 && audioTurn.heardLang === lang && audioTurn.text.length < 700;
     if (joins) {
@@ -899,6 +931,10 @@
         nano.audio = 'unavailable';
         setNotice("Gemini Nano is not available on this computer, so Tafsiri can't hear audio here. Switched to reading captions.");
         setMode('captions');
+      } else if (msg.code === 'speech-missing') {
+        const l = speechLang();
+        if (l) speechLangs.set(l, 'downloadable');
+        setNotice(`Chrome's ${nameOf(l || settings.from)} speech pack is not on this computer yet. Press Start translating to get it.`);
       } else if (msg.code === 'nano-stuck') setNotice('Gemini Nano stopped answering. Close other tabs that use Chrome AI (or restart Chrome), then press Start translating again.');
       else if (msg.code === 'nano-not-ready') setNotice('Gemini Nano is still getting ready on this computer. Try again in a few minutes, or read captions for now.');
       else setNotice(`Could not hear this tab: ${msg.message || 'unknown error'}`);
@@ -906,7 +942,27 @@
     renderStatus();
   }
 
-  const audioOptions = () => ({ spokenHint: settings.from === 'auto' ? '' : nameOf(settings.from) });
+  const audioOptions = () => ({ spokenHint: settings.from === 'auto' ? '' : nameOf(settings.from), lang: speechLang() });
+
+  // Fetch Chrome's speech pack for this language. Call inside a click: Chrome insists on one.
+  function installSpeech(lang) {
+    speechLangs.set(lang, 'downloading');
+    setNotice(`Getting ${nameOf(lang)} speech recognition ready on this computer. This happens once.`, 'info');
+    let p;
+    try {
+      p = SR.install({ langs: [lang], processLocally: true });
+    } catch (e) {
+      p = Promise.reject(e);
+    }
+    return Promise.resolve(p).then((ok) => {
+      if (ok === false) throw new Error('Chrome could not get the speech pack.');
+      speechLangs.set(lang, 'available');
+      setNotice('');
+    }, (e) => {
+      speechLangs.set(lang, 'downloadable');
+      throw e;
+    });
+  }
 
   async function requestAudio() {
     audioState = 'starting';
@@ -945,9 +1001,17 @@
     prepareEngines();
 
     if (mode() === 'audio') {
-      // Gemini Nano must be ready before the listener can use it.
       const go = () => running && mode() === 'audio' && requestAudio();
-      if (nano.audio === 'available') go();
+      const live = speechLang();
+      if (live && speechLangs.get(live) === 'available') go();
+      else if (live) {
+        installSpeech(live).then(go, (e) => {
+          setNotice(`Could not get ${nameOf(live)} speech recognition: ${e.message || e}. Try again, or read captions for now.`);
+          pause();
+        });
+      }
+      // Gemini Nano must be ready before the listener can use it.
+      else if (nano.audio === 'available') go();
       else loadNano().then(go, () => onAudioState({ state: 'error', gen: audioGen, code: 'nano-not-ready' }));
     } else if (unsubscribe) {
       // Pick up whatever is already on screen.
@@ -959,7 +1023,7 @@
 
   // Load what this language choice needs. Call inside a click: Chrome may need to download it.
   function prepareEngines() {
-    const needNano = mode() === 'audio';
+    const needNano = mode() === 'audio' && !speechLang();
     if (nanoTextOk() && (nano.text === 'available' || needNano)) loadNano().catch(() => {});
 
     if (mode() === 'captions' && settings.from === 'auto' && !detector && !detectorLoading) {
@@ -1001,7 +1065,7 @@
   }
 
   function setMode(m) {
-    if (m === 'audio' && !nanoAudioOk()) return;
+    if (m === 'audio' && !audioOk()) return;
     const wasRunning = running;
     if (wasRunning) pause();
     settings.mode = m;
@@ -1190,12 +1254,20 @@
     } catch {}
   }
 
-  Promise.all([store.get(['settings', 'box', HIDDEN_KEY]), probeNano()]).then(([saved]) => {
+  async function probeSpeech() {
+    if (!SR || typeof SR.available !== 'function') return;
+    const codes = [...new Set(LANGS.map((l) => l.split('-')[0]))];
+    const found = await Promise.all(codes.map((l) => SR.available({ langs: [l], processLocally: true }).catch(() => 'unavailable')));
+    codes.forEach((l, i) => found[i] !== 'unavailable' && speechLangs.set(l, found[i]));
+  }
+
+  Promise.all([store.get(['settings', 'box', HIDDEN_KEY]), probeNano(), probeSpeech()]).then(([saved]) => {
     if (stopped) return;
     Object.assign(settings, saved.settings || {});
     Object.assign(box, saved.box || {});
-    // Hearing audio is the default wherever Gemini Nano can do it.
-    if (!settings.mode || (settings.mode === 'audio' && !nanoAudioOk())) settings.mode = nanoAudioOk() ? 'audio' : 'captions';
+    // Every meeting starts by hearing audio wherever Chrome can, even if captions were picked last
+    // time: Read captions is only the fallback (Tim, 2026-10-26: "no captions").
+    settings.mode = audioOk() ? 'audio' : 'captions';
     fillSelects();
     ui.from.value = settings.from;
     ui.to.value = settings.to;

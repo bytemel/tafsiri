@@ -10,15 +10,18 @@ on the web, Zoom on the web. It does not work with the Zoom or Teams desktop app
 
 ## Two ways it gets the speech
 
-- **Hear audio** (default where available): captures the meeting tab's sound. Needs Gemini Nano, the AI model
-  built into Chrome, which runs on computers with enough memory and disk (tested on a MacBook in
-  October 2026). Detects the spoken language by itself. Subtitles trail speech by about 5 to 8 seconds.
-- **Read captions**: reads the meeting's own captions (turn on CC in the call). For computers without Gemini Nano.
+- **Hear audio** (default where available): captures the meeting tab's sound and feeds it to Chrome's own speech
+  recogniser, on the computer (`processLocally`). Words show up as they are spoken and the translation follows
+  within about a second. You pick the spoken language; Chrome fetches its speech pack once, on the first
+  Start. Where Chrome has no speech pack, Gemini Nano listens instead (slower: 5 to 8 seconds behind, but it
+  detects the language by itself).
+- **Read captions**: reads the meeting's own captions (turn on CC in the call). For computers that can do neither.
 
 ## Languages
 
-Hear audio understands English, Spanish, German, French and Japanese speech: those are the spoken languages
-Gemini Nano accepts in Chrome 155 (checked 2026-10-26).
+Hear audio understands Chinese, English, French, German, Hindi, Indonesian, Italian, Japanese, Korean, Polish,
+Portuguese, Russian, Spanish, Thai, Turkish and Vietnamese speech: the on-device speech packs Chrome 155 has
+(checked 2026-10-27). Gemini Nano, the fallback, hears English, Spanish, German, French and Japanese.
 
 Translation goes into any language Chrome's translator has (fast, good quality). On 2026-10-12 that was: Arabic,
 Bengali, Bulgarian, Chinese (Simplified and Traditional), Croatian, Czech, Danish, Dutch, English, Finnish, French,
@@ -57,9 +60,9 @@ every line. While nothing is written yet, the window says how many bits of speec
 
 - `background.js`: the toolbar icon, tab audio capture (`tabCapture`), the offscreen listener's lifecycle, and
   relaying lines to the right tab.
-- `offscreen.html` / `offscreen.js` + `lib/listener.js`: holds the tab's sound, plays it back so you still hear
-  the meeting, cuts it at pauses (`lib/segmenter.js`, `audio-worklet.js`) and asks Gemini Nano what was said, in
-  which language, and (for languages Chrome's translator lacks) the translation.
+- `offscreen.html` / `offscreen.js`: holds the tab's sound and plays it back so you still hear the meeting.
+  `lib/speech.js` streams it into Chrome's speech recogniser (live). `lib/listener.js` is the Gemini Nano
+  fallback: it cuts the sound at pauses (`lib/segmenter.js`, `audio-worklet.js`) and asks Nano what was said.
 - `captions.js` + `lib/tracker.js`: the caption reader, for Read captions mode.
 - `overlay.js` + `overlay-css.js`: the floating window in a shadow root, the subtitle view (`lib/chunks.js`) and
   translation (Chrome's translator first, Gemini Nano for the rest).
