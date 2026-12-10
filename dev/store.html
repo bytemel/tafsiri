@@ -34,23 +34,24 @@
   <script src="../extension/lib/text.js"></script>
   <script src="../extension/lib/tracker.js"></script>
   <script src="../extension/lib/chunks.js"></script>
+  <script src="../extension/lib/transcript.js"></script>
   <script src="../extension/captions.js"></script>
   <script src="../extension/overlay-css.js"></script>
   <script src="../extension/overlay.js"></script>
   <script>
     // Example lines in the shape the listener sends. They show the real overlay, with sample speech.
     const LINES = [
-      { lang: 'sw', text: 'Habari za asubuhi. Tuanze na bajeti ya mwezi huu.', translation: 'Good morning. Let us start with this month\'s budget.' },
+      { lang: 'pt', text: 'Bom dia. Vamos começar pelo orçamento deste mês.', translation: 'Good morning. Let us start with this month\'s budget.' },
       { lang: 'fr', text: 'Merci. Nous avons dépensé moins que prévu pour les déplacements.', translation: 'Thank you. We spent less than planned on travel.' },
       { lang: 'en', text: 'Great. Can you share the numbers in the chat after the call?', translation: 'Great. Can you share the numbers in the chat after the call?' },
-      { lang: 'sw', text: 'Ndiyo, nitazituma saa nne asubuhi kesho.', translation: 'Yes, I will send them at 10 a.m. tomorrow.' },
+      { lang: 'pt', text: 'Sim, envio-os amanhã às dez da manhã.', translation: 'Yes, I will send them at 10 a.m. tomorrow.' },
     ];
     window.__stage = async (shot) => {
       await __tafsiriToolbar();
       await new Promise((r) => setTimeout(r, 400));
       const s = document.getElementById('tafsiri-overlay').shadowRoot;
       const to = s.getElementById('tf-to');
-      to.value = 'en';
+      to.value = shot === 2 ? 'fr' : 'en'; // setup shows a real pair; subtitles read in English
       to.dispatchEvent(new Event('change'));
       if (shot === 2) return 'setup';
       s.querySelector('.primary').click();

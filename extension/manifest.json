@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tafsiri: live meeting translation",
   "short_name": "Tafsiri",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Free live translation for Google Meet, Teams and Zoom on the web. Hears the meeting and shows translated subtitles you can move.",
   "minimum_chrome_version": "138",
   "permissions": [
@@ -20,6 +20,7 @@
     "https://*.zoom.us/*",
     "https://*.zoom.com/*"
   ],
+  "options_page": "history.html",
   "background": {
     "service_worker": "background.js"
   },
@@ -58,6 +59,7 @@
         "lib/text.js",
         "lib/tracker.js",
         "lib/chunks.js",
+        "lib/transcript.js",
         "captions.js",
         "overlay-css.js",
         "overlay.js"

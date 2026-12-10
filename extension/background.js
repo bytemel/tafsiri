@@ -4,7 +4,7 @@
 //
 // Only one tab is heard at a time. Which one is kept in chrome.storage.session, because the
 // service worker can be stopped at any moment and must not forget it.
-const FILES = ['lib/text.js', 'lib/tracker.js', 'lib/chunks.js', 'captions.js', 'overlay-css.js', 'overlay.js'];
+const FILES = ['lib/text.js', 'lib/tracker.js', 'lib/chunks.js', 'lib/transcript.js', 'captions.js', 'overlay-css.js', 'overlay.js'];
 
 // ---------- the active listener ----------
 
@@ -136,6 +136,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
   if (msg.type === 'audio-stop') stopAudio(tabId);
+  // Content scripts cannot open the Past meetings page themselves.
+  if (msg.type === 'open-history') chrome.runtime.openOptionsPage();
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => stopAudio(tabId));

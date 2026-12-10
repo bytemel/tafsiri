@@ -1,6 +1,6 @@
 # Tafsiri privacy policy
 
-Last updated: 12 October 2026
+Last updated: 10 December 2026
 
 Tafsiri is a free Chrome extension that shows live translated subtitles for online meetings. It is made by
 Timothy Mwangi. This policy explains what it does with your information. In short: everything stays on your
@@ -8,18 +8,23 @@ computer.
 
 ## What Tafsiri handles
 
-When you turn translation on, Tafsiri listens to the sound of the meeting tab you chose (or reads the meeting's
-on-screen captions, if you pick that option). It turns the speech into text and translates it on your computer,
+When you turn translation on, Tafsiri listens to the sound of the meeting tab you chose (or, on a computer that
+cannot hear it, reads the meeting's on-screen captions). It turns the speech into text and translates it on your computer,
 using the speech, language and translation features built into Chrome. It only does this for the tab you
 started it on, and only while translation is on.
 
 ## What is stored
 
-Only your settings: the languages you picked, the text size, where the window sits, and whether you closed
-Tafsiri on a site. They are kept in Chrome's local storage on your computer.
+Your settings: the languages you picked, the text size, where the window sits, whether you use the full window
+or the subtitle strip, and whether you closed Tafsiri on a site.
 
-Transcripts and translations are not saved. They exist only in the open Tafsiri window and are gone when you
-close the tab or press Clear. The Copy button puts them on your clipboard only when you press it.
+The transcripts of your last 10 meetings (what was said, its translation, the time and the meeting site), so
+you can read them again under Past meetings. Older meetings are deleted by themselves, and all of them
+together are kept under about 2 MB.
+
+Both are kept in Chrome's local storage on your computer and nowhere else. Copy puts the conversation on your
+clipboard and Save writes a .txt file to your computer, only when you press them. A summary is written on your
+computer by Chrome's built-in AI and is not saved.
 
 ## What is sent anywhere
 
@@ -35,7 +40,8 @@ Tafsiri does not share or sell any data, because it does not collect any.
 
 ## Deleting your data
 
-Press Clear to empty the window. Removing the extension from Chrome deletes its settings.
+Open Past meetings (from the Tafsiri window, or Tafsiri's Options in chrome://extensions) to delete one meeting
+or all of them. Removing the extension from Chrome deletes its settings and every saved transcript.
 
 ## Changes to this policy
 

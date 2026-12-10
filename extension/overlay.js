@@ -9,6 +9,7 @@
 
   const { splitSentences } = globalThis.TafsiriText;
   const { splitIntoChunks } = globalThis.TafsiriChunks;
+  const T = globalThis.TafsiriTranscript;
   const captions = globalThis.TafsiriCaptions;
   const HOST_ID = 'tafsiri-overlay';
 
@@ -46,6 +47,9 @@
     set(v) {
       try { chrome.storage.local.set(v); } catch {}
     },
+    remove(keys) {
+      try { chrome.storage.local.remove(keys); } catch {}
+    },
   };
 
   // ---------- DOM ----------
@@ -64,7 +68,7 @@
   }
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  function icon(d) {
+  function icon(d, width = 1.8) {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
@@ -73,7 +77,7 @@
       p.setAttribute('d', path);
       p.setAttribute('fill', 'none');
       p.setAttribute('stroke', 'currentColor');
-      p.setAttribute('stroke-width', '1.8');
+      p.setAttribute('stroke-width', String(width));
       p.setAttribute('stroke-linecap', 'round');
       p.setAttribute('stroke-linejoin', 'round');
       svg.append(p);
@@ -110,6 +114,9 @@
     max: ['M5 5h14v14H5z'],
     close: ['M6 6l12 12', 'M18 6L6 18'],
     swap: ['M7 7h11l-3-3', 'M17 17H6l3 3'],
+    strip: ['M3 6h18v12H3z', 'M7 14h6', 'M15 14h2', 'M7 11h2', 'M11 11h6'],
+    window: ['M4 4h16v16H4z', 'M4 9h16'],
+    more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'], // drawn with a thick stroke: three dots
   };
 
   const host = h('div', { id: HOST_ID });
@@ -119,13 +126,16 @@
 
   const ui = {};
   ui.status = h('span', { class: 'status', role: 'status', 'aria-live': 'polite' });
+  // Lights up while Tafsiri hears speech, so people can tell it is working.
+  ui.hear = h('span', { class: 'hear', 'aria-hidden': 'true' });
+  ui.stripBtn = h('button', { class: 'icon strip-btn', type: 'button', 'aria-label': 'Subtitle strip', title: 'Subtitle strip: one wide caption line over the meeting' }, icon(ICONS.strip));
   ui.pip = h('button', { class: 'icon pip-btn', type: 'button', 'aria-label': 'Pop out', title: 'Pop out: keep it on top of every window' }, icon(ICONS.popOut));
   ui.min = h('button', { class: 'icon min-btn', type: 'button', 'aria-label': 'Minimise', title: 'Minimise' }, icon(ICONS.min));
   ui.close = h('button', { class: 'icon close-btn', type: 'button', 'aria-label': 'Close', title: 'Close (click the Tafsiri icon to bring it back)' }, icon(ICONS.close));
   ui.bar = h('div', { class: 'bar' },
     logo(),
     h('span', { class: 'title', text: 'Tafsiri' }),
-    ui.status, ui.pip, ui.min, ui.close);
+    ui.hear, ui.status, ui.stripBtn, ui.pip, ui.min, ui.close);
 
   ui.modeAudio = h('button', { class: 'seg', type: 'button', 'aria-pressed': 'false', text: 'Hear audio' });
   ui.modeCaptions = h('button', { class: 'seg', type: 'button', 'aria-pressed': 'false', text: 'Read captions' });
@@ -151,31 +161,50 @@
 
   ui.emptyTitle = h('h2');
   ui.emptySteps = h('ol');
+  ui.pastLink = h('button', { class: 'link', type: 'button', text: 'Past meetings' });
   ui.empty = h('div', { class: 'empty' }, ui.emptyTitle, ui.emptySteps,
-    h('p', { text: 'Everything runs on this computer. Nothing is sent anywhere and it costs nothing.' }));
+    h('p', { text: 'Everything runs on this computer. Nothing is sent anywhere and it costs nothing.' }),
+    h('p', {}, 'Transcripts of your last 10 meetings stay on this computer only. You can read or delete them in ', ui.pastLink, '.'));
   ui.turns = h('ol', { class: 'turns', 'aria-live': 'polite' });
   ui.feed = h('div', { class: 'feed', 'aria-label': 'Translated speech' }, ui.empty, ui.turns);
   ui.jump = h('button', { class: 'jump', type: 'button', text: 'Latest', hidden: true });
 
   ui.showOriginal = h('input', { type: 'checkbox' });
-  ui.smaller = h('button', { class: 'icon', type: 'button', 'aria-label': 'Smaller text', title: 'Smaller text' }, h('span', { class: 'a-sm', text: 'A' }));
-  ui.larger = h('button', { class: 'icon', type: 'button', 'aria-label': 'Larger text', title: 'Larger text' }, h('span', { class: 'a-lg', text: 'A' }));
-  ui.copy = h('button', { class: 'ghost', type: 'button', text: 'Copy' });
-  ui.clear = h('button', { class: 'ghost', type: 'button', text: 'Clear' });
+  ui.smaller = h('button', { class: 'menu-item', type: 'button', 'aria-label': 'Smaller text' }, h('span', { class: 'a-sm', 'aria-hidden': 'true', text: 'A' }), 'Smaller text');
+  ui.larger = h('button', { class: 'menu-item', type: 'button', 'aria-label': 'Larger text' }, h('span', { class: 'a-lg', 'aria-hidden': 'true', text: 'A' }), 'Larger text');
+  ui.clear = h('button', { class: 'menu-item', type: 'button', text: 'Clear the window' });
+  ui.past = h('button', { class: 'menu-item', type: 'button', text: 'Past meetings' });
+  ui.menu = h('div', { class: 'menu', id: 'tf-menu', role: 'group', 'aria-label': 'More', hidden: true }, ui.smaller, ui.larger, ui.clear, ui.past);
+  ui.more = h('button', { class: 'icon', type: 'button', 'aria-label': 'More', title: 'More', 'aria-expanded': 'false', 'aria-controls': 'tf-menu' }, icon(ICONS.more, 3.2));
+  ui.sumBtn = h('button', { class: 'ghost', type: 'button', text: 'Summary', title: 'Key points and action items, written on this computer', hidden: true });
+  ui.copy = h('button', { class: 'ghost', type: 'button', text: 'Copy', title: 'Copy the conversation' });
+  ui.save = h('button', { class: 'ghost', type: 'button', text: 'Save', title: 'Save the conversation as a .txt file' });
   ui.foot = h('div', { class: 'foot' },
     h('label', { class: 'check' }, ui.showOriginal, 'Original'),
-    h('div', { class: 'tools' }, ui.smaller, ui.larger, ui.copy, ui.clear));
+    h('div', { class: 'tools' }, ui.sumBtn, ui.copy, ui.save, ui.more));
 
-  ui.body = h('div', { class: 'body' }, ui.summary, ui.controls, ui.alerts, ui.feed, ui.jump, ui.foot);
-  ui.grip = h('div', { class: 'grip', title: 'Drag to resize' });
-  ui.win = h('div', { class: 'win', role: 'dialog', 'aria-label': 'Tafsiri live translation', hidden: true }, ui.bar, ui.body, ui.grip);
+  // Summary panel: covers the conversation until closed (Escape or the close button).
+  ui.sumText = h('div', { class: 'sum-text', 'aria-live': 'polite' });
+  ui.sumCopy = h('button', { class: 'ghost', type: 'button', text: 'Copy', hidden: true });
+  ui.sumClose = h('button', { class: 'icon', type: 'button', 'aria-label': 'Close the summary', title: 'Close (Esc)' }, icon(ICONS.close));
+  ui.sumPanel = h('section', { class: 'sum', 'aria-label': 'Meeting summary', hidden: true },
+    h('div', { class: 'sum-head' }, h('h2', { text: 'Summary' }), ui.sumCopy, ui.sumClose), ui.sumText);
+
+  ui.body = h('div', { class: 'body' }, ui.summary, ui.controls, ui.alerts, ui.feed, ui.jump, ui.sumPanel, ui.foot, ui.menu);
+  ui.grip = h('div', { class: 'grip', title: 'Drag to resize', 'aria-hidden': 'true' });
+
+  // Subtitle strip: one wide caption line over the meeting.
+  ui.stripText = h('p', { class: 'strip-text', 'aria-live': 'off' }, h('span'));
+  ui.stripExit = h('button', { class: 'icon strip-exit', type: 'button', 'aria-label': 'Full window', title: 'Back to the full window' }, icon(ICONS.window));
+  ui.strip = h('div', { class: 'strip', title: 'Drag to move' }, h('span', { class: 'strip-mark' }, logo(), h('span', { class: 'hear' })), ui.stripText, ui.stripExit);
+  ui.win = h('div', { class: 'win', role: 'dialog', 'aria-label': 'Tafsiri live translation', hidden: true }, ui.bar, ui.body, ui.grip, ui.strip);
   root.append(ui.win);
   document.documentElement.append(host);
 
   // ---------- state ----------
 
   const settings = { from: 'auto', to: defaultTarget(), showOriginal: false, size: 17, mode: null };
-  const box = { x: null, y: 16, w: 380, h: 480, min: false };
+  const box = { x: null, y: 16, w: 400, h: 520, min: false };
   let open = false;
   let running = false;
   let showControls = true;
@@ -184,6 +213,10 @@
   let readerStatus = { state: 'no-captions', platform: captions.platform };
   // One storage key per site, so tabs on different sites never overwrite each other.
   const HIDDEN_KEY = `hidden:${location.hostname}`;
+  // Full window or subtitle strip, remembered per site.
+  const VIEW_KEY = `view:${location.hostname}`;
+  let strip = false;
+  const stripBox = { x: null, y: null };
   let stopped = false; // set when a newer copy of this script takes over the page
 
   // Gemini Nano, Chrome's on-device model: hears audio and translates languages the translator lacks.
@@ -239,6 +272,8 @@
 
   function applyBox() {
     if (pipWindow) return;
+    ui.win.classList.toggle('strip-mode', strip);
+    if (strip) return applyStrip();
     clampBox();
     Object.assign(ui.win.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     ui.win.classList.toggle('min', box.min);
@@ -247,7 +282,32 @@
     ui.min.title = box.min ? 'Expand' : 'Minimise';
   }
 
-  const saveBox = () => store.set({ box: { ...box } });
+  // The strip sits bottom centre by default, above the meeting's own buttons.
+  function applyStrip() {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = Math.min(vw - 16, Math.max(MIN_W, Math.round(vw * 0.7)), 960);
+    Object.assign(ui.win.style, { width: `${w}px`, height: '' });
+    const hgt = ui.win.offsetHeight || 96;
+    if (stripBox.x == null) stripBox.x = (vw - w) / 2;
+    if (stripBox.y == null) stripBox.y = vh - hgt - 96;
+    stripBox.x = Math.max(8, Math.min(stripBox.x, vw - w - 8));
+    stripBox.y = Math.max(8, Math.min(stripBox.y, vh - hgt - 8));
+    Object.assign(ui.win.style, { left: `${stripBox.x}px`, top: `${stripBox.y}px` });
+  }
+
+  function setStrip(on) {
+    strip = on;
+    if (!on) box.min = false; // leaving the strip opens the full window, never the slim bar
+    closePanels();
+    store.set({ [VIEW_KEY]: on ? 'strip' : 'window' });
+    applyBox();
+    paintStrip();
+    (on ? ui.stripExit : ui.stripBtn).focus();
+  }
+
+  const geo = () => (strip ? stripBox : box);
+  const saveBox = () => store.set({ box: { ...box }, stripBox: { ...stripBox } });
 
   // Drag by the title bar, resize by the corner. Pointer capture keeps the gesture smooth even when
   // the pointer crosses the meeting's video.
@@ -256,7 +316,7 @@
       if (pipWindow || e.button !== 0 || e.target.closest('button')) return;
       e.preventDefault();
       handle.setPointerCapture(e.pointerId);
-      const start = { px: e.clientX, py: e.clientY, x: box.x, y: box.y, w: box.w, h: box.h };
+      const start = { px: e.clientX, py: e.clientY, x: geo().x, y: geo().y, w: box.w, h: box.h };
       let moved = false;
       const move = (ev) => {
         const dx = ev.clientX - start.px;
@@ -283,6 +343,10 @@
     box.x = s.x + dx;
     box.y = s.y + dy;
   }, () => box.min && toggleMin());
+  dragger(ui.strip, (dx, dy, s) => {
+    stripBox.x = s.x + dx;
+    stripBox.y = s.y + dy;
+  });
   dragger(ui.grip, (dx, dy, s) => {
     box.w = s.w + dx;
     box.h = s.h + dy;
@@ -653,6 +717,18 @@
 
   // ---------- feed ----------
 
+  // Pulse the hearing light each time speech arrives.
+  let heardTimer = null;
+  function heard() {
+    for (const el of root.querySelectorAll('.hear')) {
+      el.classList.remove('heard');
+      void el.offsetWidth; // restart the pulse
+      el.classList.add('heard');
+    }
+    clearTimeout(heardTimer);
+    heardTimer = setTimeout(() => root.querySelectorAll('.hear').forEach((el) => el.classList.remove('heard')), 900);
+  }
+
   let stuckToBottom = true;
   const nearBottom = () => ui.feed.scrollHeight - ui.feed.scrollTop - ui.feed.clientHeight < 60;
 
@@ -663,7 +739,7 @@
   }
 
   function newTurn(id, props) {
-    const turn = { id, speaker: '', text: '', lang: null, heardLang: null, final: false, chunks: [], ver: 0, ...props };
+    const turn = { id, at: Date.now(), speaker: '', text: '', lang: null, heardLang: null, final: false, chunks: [], ver: 0, ...props };
     turns.set(id, turn);
     return turn;
   }
@@ -680,7 +756,7 @@
 
   function chunkEl() {
     const el = h('li', { class: 'chunk' },
-      h('div', { class: 'meta' }, h('span', { class: 'who' }), h('span', { class: 'lang' })),
+      h('div', { class: 'meta' }, h('span', { class: 'lang' }), h('time', { class: 'when' }), h('span', { class: 'who' })),
       h('p', { class: 'tr' }), h('p', { class: 'orig' }), h('p', { class: 'note', hidden: true }));
     // Tap a line to see the speaker's own words for it.
     el.addEventListener('click', () => el.classList.toggle('expanded'));
@@ -700,11 +776,16 @@
         ui.empty.hidden = true;
       }
       const [meta, tr, orig, note] = c.el.children;
-      const [who, lang] = meta.children;
+      const [lang, when, who] = meta.children;
       const first = i === 0;
+      const code = turnLang(turn);
       who.textContent = first ? turn.speaker || '' : '';
-      lang.textContent = first && turn.srcLabel ? `${turn.speaker ? ' · ' : ''}${turn.srcLabel}` : '';
-      meta.hidden = !first || (!turn.speaker && !turn.srcLabel);
+      lang.textContent = code.split('-')[0].toUpperCase();
+      lang.title = turn.srcLabel || nameOf(code);
+      lang.hidden = !code;
+      when.textContent = T.clock(turn.at);
+      when.dateTime = new Date(turn.at).toISOString();
+      meta.hidden = !first;
       // The translation is the line people read. The speaker's own words stay a small grey line
       // under it, shown while the translation is on its way, or with Original ticked.
       const waiting = c.translation == null;
@@ -712,7 +793,6 @@
       tr.classList.toggle('pending', waiting);
       tr.hidden = waiting && !!c.note;
       orig.textContent = c.text;
-      orig.dataset.lang = (turn.heardLang || turn.lang || '').split('-')[0].toUpperCase();
       orig.hidden = !waiting && c.translation === c.text;
       c.el.classList.toggle('waiting', waiting);
       note.textContent = c.note || '';
@@ -723,7 +803,71 @@
     markRecent();
     if (stick) toBottom();
     else ui.jump.hidden = false;
+    record(turn);
+    if (turn === lastTurn() || !lastTurn()) paintStrip();
   }
+
+  const turnLang = (turn) => turn.heardLang || turn.lang || (settings.from !== 'auto' ? settings.from : '');
+  const lastTurn = () => [...turns.values()].pop();
+
+  // The strip shows the newest one or two lines; older words slide off the top.
+  function paintStrip() {
+    if (!strip) return;
+    const span = ui.stripText.firstChild;
+    const t = lastTurn();
+    const c = t && t.chunks.at(-1);
+    if (!c || !running) {
+      span.textContent = running ? ui.emptyTitle.textContent : c ? 'Paused. Open the full window to start again.' : 'Open the full window to pick languages and start.';
+      ui.stripText.classList.add('quiet');
+      return;
+    }
+    const prev = t.chunks.at(-2);
+    const text = (ch) => (ch.translation == null ? ch.text : ch.translation);
+    span.textContent = [prev && text(prev), text(c)].filter(Boolean).join(' ');
+    ui.stripText.classList.toggle('quiet', c.translation == null);
+  }
+
+  // ---------- this meeting's transcript, kept on this computer ----------
+
+  // Lines live here, apart from the feed, so trimming or clearing the window never loses them.
+  let meeting = null; // { id, host, startedAt, updatedAt, from, to }
+  const meetingLines = new Map(); // turn id -> { t, lang, speaker, tr, orig }
+  let saveTimer = null;
+
+  function record(turn) {
+    if (!turn.text) return;
+    if (!meeting) {
+      const now = Date.now();
+      meeting = { id: `${now}-${Math.random().toString(36).slice(2, 7)}`, host: location.hostname, startedAt: now };
+    }
+    const tr = turn.chunks.map((c) => c.translation).filter((x) => x != null).join(' ');
+    meetingLines.set(turn.id, { t: turn.at, lang: turnLang(turn), speaker: turn.speaker || '', tr, orig: turn.text });
+    // At most every 5 s, even while people keep talking, so a crash loses little.
+    if (!saveTimer) saveTimer = setTimeout(saveMeeting, 5000);
+  }
+
+  function meetingNow() {
+    return meeting && { ...meeting, from: settings.from, to: settings.to, updatedAt: Date.now(), lines: [...meetingLines.values()] };
+  }
+
+  // Save this meeting and keep only the newest 10 (about 2 MB in all).
+  async function saveMeeting() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const m = meetingNow();
+    if (!m || !m.lines.length) return;
+    m.lines = T.fitLines(m.lines);
+    const size = JSON.stringify(m).length;
+    // The meeting itself first: if the tab is closing, this is the part that must land.
+    store.set({ [`meeting:${m.id}`]: m });
+    const { meetings = [] } = await store.get('meetings');
+    const index = meetings.filter((x) => x.id !== m.id);
+    index.push({ id: m.id, host: m.host, startedAt: m.startedAt, updatedAt: m.updatedAt, from: m.from, to: m.to, lines: m.lines.length, size });
+    const drop = T.trimHistory(index);
+    store.set({ meetings: index.filter((x) => !drop.includes(x.id)) });
+    if (drop.length) store.remove(drop.map((id) => `meeting:${id}`));
+  }
+  const flushMeeting = () => saveTimer && saveMeeting();
 
   // Only the newest lines are big; older ones step back so the current speech stands out.
   function markRecent() {
@@ -745,6 +889,11 @@
   }
 
   function setNotice(text, kind = 'warn') {
+    // Warnings may need a click, so leave the strip for the full window (not saved as the choice).
+    if (text && kind === 'warn' && strip) {
+      strip = false;
+      applyBox();
+    }
     ui.notice.textContent = text;
     ui.notice.hidden = !text;
     ui.notice.classList.toggle('info', kind === 'info');
@@ -802,6 +951,8 @@
           : ['Join the meeting in Chrome: Google Meet, or Teams and Zoom on the web.', "Turn on the meeting's captions (the CC button).", 'Pick your languages and press Start translating.'];
     }
     ui.status.textContent = text;
+    for (const el of root.querySelectorAll('.hear')) el.classList.toggle('on', tone === 'live');
+    paintStrip();
     ui.status.classList.toggle('live', tone === 'live');
     ui.status.classList.toggle('warn', tone === 'warn');
     ui.emptyTitle.textContent = title;
@@ -853,6 +1004,7 @@
       const turn = turns.get(id) || newTurn(id);
       turn.speaker = msg.speaker;
       turn.text = msg.text;
+      heard();
       turn.final = false;
       paint(turn);
       schedule(turn);
@@ -882,9 +1034,11 @@
 
   function onAudioLine(line) {
     if (!running || mode() !== 'audio' || stale(line)) return;
+    heard();
     // The live recogniser sends the same line again and again as it grows, then once as final.
     if (line.key) {
-      const id = `s${line.key}`;
+      // The recogniser counts from 1 again on every start, so keep each start's lines apart.
+      const id = `s${audioGen}.${line.key}`;
       const turn = turns.get(id) || newTurn(id, { heardLang: line.lang || null });
       turn.text = line.text;
       turn.final = !!line.final;
@@ -991,6 +1145,111 @@
     } catch {}
   }
 
+  // ---------- summary, written on this computer ----------
+
+  async function summaryOk() {
+    if ('LanguageModel' in self && nanoTextOk()) return true;
+    try {
+      return 'Summarizer' in self && (await Summarizer.availability()) !== 'unavailable';
+    } catch {
+      return false;
+    }
+  }
+
+  const progress = (m) => m.addEventListener('downloadprogress', (e) => {
+    const pct = Math.round((e.loaded || 0) * 100);
+    setSum(pct < 100 ? `Preparing the summary model... ${pct}%` : 'Writing the summary...');
+  });
+
+  function setSum(text) {
+    ui.sumText.replaceChildren(h('p', { class: 'sum-note', text }));
+    ui.sumCopy.hidden = true;
+  }
+
+  // shortcut: about 2 characters per token of input quota, minus room for the instructions.
+  const fitInput = (text, quota) => text.slice(-Math.max(2000, Math.floor((quota || 6000) * 2) - 600));
+
+  // Gemini Nano: key points and action items as JSON. Returns null when it cannot write `out`.
+  async function lmSummary(text, src, out) {
+    if (!('LanguageModel' in self) || !(await nanoPairOk(src, out))) return null;
+    const session = await LanguageModel.create({ expectedInputs: [{ type: 'text', languages: [src] }], expectedOutputs: [{ type: 'text', languages: [out] }], temperature: 0.2, topK: 3, monitor: progress });
+    try {
+      setSum('Writing the summary...');
+      const input = fitInput(text, session.inputQuota);
+      const raw = await session.prompt(
+        `Below is a meeting transcript. In ${nameOf(out)}, list the key points, then the action items (who does what, and by when if said). Short plain sentences. Use only what the transcript says.\n<<<\n${input}\n>>>`,
+        { responseConstraint: { type: 'object', properties: { keyPoints: { type: 'array', items: { type: 'string' } }, actionItems: { type: 'array', items: { type: 'string' } } }, required: ['keyPoints', 'actionItems'] } },
+      );
+      const r = JSON.parse(raw);
+      return { points: r.keyPoints || [], actions: r.actionItems || [], partial: input.length < text.length };
+    } finally {
+      session.destroy();
+    }
+  }
+
+  // Chrome's Summarizer: key points only, with action items asked for in the context.
+  async function summarizerSummary(text, src, out) {
+    if (!('Summarizer' in self)) return null;
+    const opts = { type: 'key-points', format: 'plain-text', length: 'long', expectedInputLanguages: [src], outputLanguage: out };
+    try {
+      if ((await Summarizer.availability(opts)) === 'unavailable') return null;
+    } catch {
+      return null;
+    }
+    const sum = await Summarizer.create({ ...opts, sharedContext: 'A transcript of an online meeting.', monitor: progress });
+    try {
+      setSum('Writing the summary...');
+      const input = fitInput(text, sum.inputQuota);
+      const raw = await sum.summarize(input, { context: 'Include any action items: who does what, and by when if said.' });
+      const points = raw.split('\n').map((l) => l.replace(/^\s*([-*\u2022]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+      return { points, actions: null, partial: input.length < text.length };
+    } finally {
+      sum.destroy();
+    }
+  }
+
+  async function summarise() {
+    closePanels();
+    ui.sumPanel.hidden = false;
+    ui.sumClose.focus();
+    const lines = [...meetingLines.values()].filter((l) => l.tr || l.orig);
+    if (!lines.length) return setSum('Nothing to summarise yet. The summary uses this meeting\'s translated lines.');
+    // Where Chrome has no speech pack, Gemini Nano is hearing the meeting and does one job at a time.
+    if (running && mode() === 'audio' && !speechLang()) return setSum('Gemini Nano is busy hearing this meeting. Press Pause, then Summary.');
+    const tgt = settings.to;
+    const text = lines.map((l) => `${l.speaker ? `${l.speaker}: ` : ''}${l.tr || l.orig}`).join('\n');
+    setSum('Preparing the summary model...');
+    let r = null;
+    let out = tgt;
+    try {
+      // In the target language where Chrome can write it, else in English and then translated.
+      for (out of sameLang(tgt, 'en') ? [tgt] : [tgt, 'en']) {
+        r = (await lmSummary(text, tgt, out)) || (await summarizerSummary(text, tgt, out));
+        if (r) break;
+      }
+    } catch (e) {
+      return setSum(`Could not write the summary: ${e.message || e}`);
+    }
+    if (!r) return setSum(`Chrome can't write a summary of ${nameOf(tgt)} speech on this computer yet.`);
+    let note = r.partial ? 'The meeting was long, so this covers the latest part.' : '';
+    if (out !== tgt) {
+      try {
+        const engine = await engineFor(out, tgt);
+        const tr = (list) => Promise.all((list || []).map((x) => translateText(engine, x, out, tgt)));
+        [r.points, r.actions] = [await tr(r.points), r.actions && (await tr(r.actions))];
+      } catch {
+        note = `Chrome can't write summaries in ${nameOf(tgt)} yet, so this one is in English. ${note}`;
+      }
+    }
+    const list = (title, items, none) => [h('h3', { text: title }), items.length ? h('ul', {}, items.map((x) => h('li', { text: x }))) : h('p', { class: 'sum-note', text: none })];
+    ui.sumText.replaceChildren(
+      ...list('Key points', r.points, 'No key points found.'),
+      ...(r.actions ? list('Action items', r.actions, 'No action items found.') : []),
+      ...(note ? [h('p', { class: 'sum-note', text: note.trim() })] : []),
+    );
+    ui.sumCopy.hidden = false;
+  }
+
   // ---------- start / pause ----------
 
   // Start right away; models and language packs download in the background with progress shown.
@@ -1060,6 +1319,7 @@
   }
 
   function pause({ keepAudio } = {}) {
+    flushMeeting();
     running = false;
     showControls = true;
     if (!keepAudio) stopAudio();
@@ -1180,6 +1440,15 @@
   });
 
   ui.clear.addEventListener('click', () => {
+    // The saved transcript stays in Past meetings; new lines start a new meeting.
+    flushMeeting();
+    meeting = null;
+    meetingLines.clear();
+    closePanels();
+    for (const t of turns.values()) {
+      clearTimeout(t.timer);
+      clearTimeout(t.quiet);
+    }
     turns.clear();
     audioTurn = null;
     recentEls = [];
@@ -1187,6 +1456,79 @@
     ui.empty.hidden = false;
     ui.jump.hidden = true;
   });
+
+  ui.save.addEventListener('click', () => {
+    flushMeeting();
+    const m = meetingNow();
+    if (!m || !m.lines.length) return flash(ui.save, 'Nothing yet', 'Save');
+    // A plain download link: no downloads permission needed.
+    const url = URL.createObjectURL(new Blob([T.transcriptText(m)], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = T.fileName(m.host, m.startedAt);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    flash(ui.save, 'Saved', 'Save');
+  });
+
+  function flash(btn, text, back) {
+    btn.textContent = text;
+    setTimeout(() => (btn.textContent = back), 1500);
+  }
+
+  const openHistory = () => {
+    try {
+      chrome.runtime.sendMessage({ type: 'open-history' }).catch(() => {});
+    } catch {}
+  };
+  ui.past.addEventListener('click', () => {
+    closePanels();
+    openHistory();
+  });
+  ui.pastLink.addEventListener('click', openHistory);
+
+  ui.more.addEventListener('click', () => {
+    const opening = ui.menu.hidden;
+    closePanels();
+    ui.menu.hidden = !opening;
+    ui.more.setAttribute('aria-expanded', String(opening));
+    if (opening) ui.menu.querySelector('button:not(:disabled)').focus();
+  });
+  root.addEventListener('pointerdown', (e) => {
+    if (!ui.menu.hidden && !e.composedPath().some((el) => el === ui.menu || el === ui.more)) closePanels();
+  });
+
+  ui.stripBtn.addEventListener('click', () => setStrip(true));
+  ui.stripExit.addEventListener('click', () => setStrip(false));
+  ui.sumBtn.addEventListener('click', summarise);
+  ui.sumClose.addEventListener('click', () => {
+    closePanels();
+    ui.sumBtn.focus();
+  });
+  ui.sumCopy.addEventListener('click', async () => {
+    try {
+      await (pipWindow || window).navigator.clipboard.writeText(ui.sumText.innerText);
+      flash(ui.sumCopy, 'Copied', 'Copy');
+    } catch {
+      flash(ui.sumCopy, 'Failed', 'Copy');
+    }
+  });
+
+  // Escape closes the menu or the summary, never Tafsiri or the meeting.
+  ui.win.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const back = !ui.menu.hidden ? ui.more : !ui.sumPanel.hidden ? ui.sumBtn : null;
+    if (!back) return;
+    e.preventDefault();
+    closePanels();
+    back.focus();
+  });
+
+  function closePanels() {
+    ui.menu.hidden = true;
+    ui.more.setAttribute('aria-expanded', 'false');
+    ui.sumPanel.hidden = true;
+  }
 
   ui.jump.addEventListener('click', toBottom);
   ui.feed.addEventListener('scroll', () => {
@@ -1205,6 +1547,7 @@
     if (msg.type === 'audio-state') return onAudioState(msg);
     if (msg.type === 'audio-stats') {
       if (!stale(msg)) {
+        if (!audioStats || msg.heard > audioStats.heard || msg.written > audioStats.written) heard();
         audioStats = msg;
         renderStatus();
       }
@@ -1225,14 +1568,29 @@
       if (pipWindow) {
         hide();
         pipWindow.close();
-      } else if (open && !box.min) hide();
+      } else if (open && (strip || !box.min)) hide();
       else show({ minimised: false });
       sendResponse({ wantAudio: false });
     }
   }
   chrome.runtime.onMessage.addListener(onMessage);
 
+  window.addEventListener('pagehide', flushMeeting);
+  // Deleted in Past meetings while this meeting runs: start a fresh record instead of bringing it back.
+  const onStore = (changes) => {
+    if (meeting && changes[`meeting:${meeting.id}`] && !changes[`meeting:${meeting.id}`].newValue) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      meeting = null;
+      meetingLines.clear();
+    }
+  };
+  try { chrome.storage.onChanged.addListener(onStore); } catch {}
+
   window.__tafsiriOverlayStop = () => {
+    flushMeeting();
+    window.removeEventListener('pagehide', flushMeeting);
+    try { chrome.storage.onChanged.removeListener(onStore); } catch {}
     stopped = true;
     if (running) stopAudio();
     running = false;
@@ -1264,10 +1622,14 @@
     codes.forEach((l, i) => found[i] !== 'unavailable' && speechLangs.set(l, found[i]));
   }
 
-  Promise.all([store.get(['settings', 'box', HIDDEN_KEY]), probeNano(), probeSpeech()]).then(([saved]) => {
+  Promise.all([store.get(['settings', 'box', 'stripBox', HIDDEN_KEY, VIEW_KEY]), probeNano(), probeSpeech()]).then(async ([saved]) => {
     if (stopped) return;
     Object.assign(settings, saved.settings || {});
     Object.assign(box, saved.box || {});
+    Object.assign(stripBox, saved.stripBox || {});
+    strip = saved[VIEW_KEY] === 'strip';
+    ui.sumBtn.hidden = !(await summaryOk());
+    if (stopped) return;
     // Every meeting starts by hearing audio wherever Chrome can, even if captions were picked last
     // time: Read captions is only the fallback (Tim, 2026-10-26: "no captions").
     settings.mode = audioOk() ? 'audio' : 'captions';
