@@ -117,6 +117,11 @@
     more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'], // drawn with a thick stroke: three dots
   };
 
+  // Loaded from a folder, not the Store: Chrome adds update_url only to Store installs.
+  function isDevCopy() {
+    try { return !chrome.runtime.getManifest().update_url; } catch { return false; }
+  }
+
   const host = h('div', { id: HOST_ID });
   host.style.cssText = 'all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647;';
   const root = host.attachShadow({ mode: 'open' });
@@ -132,7 +137,7 @@
   ui.close = h('button', { class: 'icon close-btn', type: 'button', 'aria-label': 'Close', title: 'Close (click the Tafsiri icon to bring it back)' }, icon(ICONS.close));
   ui.bar = h('div', { class: 'bar' },
     logo(),
-    h('span', { class: 'title', text: 'Tafsiri' }),
+    h('span', { class: 'title', text: isDevCopy() ? 'Tafsiri dev' : 'Tafsiri' }),
     ui.hear, ui.status, ui.stripBtn, ui.pip, ui.min, ui.close);
 
   ui.modeAudio = h('button', { class: 'seg', type: 'button', 'aria-pressed': 'false', text: 'Hear audio' });

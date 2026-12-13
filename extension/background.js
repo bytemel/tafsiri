@@ -87,6 +87,30 @@ async function startAudio(tabId, opts = {}) {
   }
 }
 
+// ---------- updates ----------
+
+// A new Store version is ready: restart into it now, unless a meeting is being heard. Then it waits
+// until listening stops, so an update never cuts a call. (The update handler below re-adds Tafsiri
+// to open meeting tabs.)
+chrome.runtime.onUpdateAvailable.addListener(async () => {
+  await chrome.storage.session.set({ updatePending: true });
+  applyPendingUpdate();
+});
+
+async function applyPendingUpdate() {
+  const { updatePending } = await chrome.storage.session.get('updatePending');
+  if (updatePending && !(await getActive())) chrome.runtime.reload();
+}
+applyPendingUpdate(); // the service worker may have restarted while an update waited
+
+// A copy loaded from a folder (Load unpacked) has no update_url: mark it, so it is never mistaken
+// for the Store copy when both are installed.
+if (!chrome.runtime.getManifest().update_url) {
+  chrome.action.setBadgeText({ text: 'DEV' });
+  chrome.action.setBadgeBackgroundColor({ color: '#9a3412' });
+  chrome.action.setTitle({ title: 'Tafsiri (dev copy, not from the Chrome Web Store)' });
+}
+
 // Ask the listener on this tab (and only this tab) to stop. The document closes once it reports back.
 async function stopAudio(tabId) {
   const active = await getActive();
@@ -95,6 +119,7 @@ async function stopAudio(tabId) {
     // No answer: the document is gone or stuck. Clean up anyway.
     await setActive(null);
     await closeOffscreen();
+    applyPendingUpdate();
   }
 }
 
@@ -115,6 +140,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (msg.state === 'stopped' || msg.state === 'error') {
           await setActive(null);
           await closeOffscreen();
+          applyPendingUpdate();
         }
       })();
     }
