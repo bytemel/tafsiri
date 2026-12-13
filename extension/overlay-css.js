@@ -233,6 +233,7 @@ globalThis.TafsiriCSS = `
 .empty ol { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 8px; }
 .empty ol.single { list-style: none; padding-left: 0; }
 .empty p { margin: 0 0 8px; font-size: 13px; }
+.empty p.fine { font-size: 12px; }
 
 .turns { list-style: none; margin: 0; padding: 0; }
 
@@ -293,6 +294,13 @@ globalThis.TafsiriCSS = `
 .chunk.expanded .orig { display: block; -webkit-line-clamp: unset; }
 .note { margin: 4px 0 0; font-size: 12px; color: var(--warn); }
 .win:not(.show-original) .chunk:not(.expanded):not(.waiting) .orig { display: none; }
+/* Both languages: for people who follow both, the words as said sit in full under the
+   translation, nearly as large, never cut to two lines. */
+.win.show-original .orig { display: block; -webkit-line-clamp: unset; font-size: calc(var(--tr-size) * 0.82); color: var(--text); opacity: 0.78; }
+.win.show-original .chunk:not(.recent) .orig { font-size: calc(var(--tr-size) * 0.76); opacity: 0.6; }
+
+/* Before anything is heard there is nothing to copy, save or summarise. */
+.win:not(.has-lines) .foot .check, .win:not(.has-lines) .tools > .ghost { display: none; }
 
 .jump {
   position: absolute;
@@ -443,7 +451,13 @@ globalThis.TafsiriCSS = `
   box-shadow: none;
 }
 .win.pip .bar { cursor: default; }
-.win.pip .grip, .win.pip .min-btn, .win.pip .close-btn, .win.pip .strip-btn { display: none; }
+.win.pip .grip, .win.pip .min-btn, .win.pip .close-btn { display: none; }
+/* Popped out as a caption bar: the strip fills the small window. */
+.win.pip.strip-mode > .strip { flex: 1; cursor: default; }
+/* A short popped-out window gives its room to the words. */
+@media (max-height: 300px) {
+  .win.pip:not(.strip-mode) .foot, .win.pip:not(.strip-mode) .summary { display: none !important; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .win button:active:not(:disabled) { transform: none; }

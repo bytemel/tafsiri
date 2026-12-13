@@ -120,7 +120,7 @@
     }
 
     begin();
-    onState({ state: 'listening' });
+    onState({ state: 'listening', engine: 'live' });
     return {
       stop,
       setOptions(next) {

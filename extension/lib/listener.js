@@ -24,6 +24,8 @@
 
   // Phrases a speech model tends to invent from noise or music.
   const NOISE = /^(\W*|\[.*\]|\(.*\)|thank you\.?|thanks for watching\.?|music|applause)$/i;
+  // Chrome's own JSON reminder, which Nano sometimes writes back as if someone said it.
+  const ECHO = /respond in json|json schema/i;
 
   // Gemini Nano is shared by the whole browser and sometimes stops answering. Never wait forever.
   function withTimeout(promise, ms, controller) {
@@ -67,7 +69,7 @@
         const quiet = new AudioBuffer({ length: OUT_RATE / 2, sampleRate: OUT_RATE, numberOfChannels: 1 });
         const ac = new AbortController();
         try {
-          await withTimeout(s.prompt([{ role: 'user', content: [{ type: 'text', value: 'Transcribe this audio.' }, { type: 'audio', value: quiet }] }], { responseConstraint: SCHEMA, signal: ac.signal }), 30000, ac);
+          await withTimeout(s.prompt([{ role: 'user', content: [{ type: 'text', value: 'Transcribe this audio.' }, { type: 'audio', value: quiet }] }], { responseConstraint: SCHEMA, omitResponseConstraintInput: true, signal: ac.signal }), 30000, ac);
         } finally {
           s.destroy();
         }
@@ -106,13 +108,13 @@
             { type: 'text', value: `Transcribe this meeting audio word for word, in the language it is spoken in (never translate). Give the ISO 639-1 language code.${hint} Write only words you clearly hear. If there is no clear speech, return empty strings.` },
             { type: 'audio', value: audio },
           ] }],
-          { responseConstraint: SCHEMA, signal: ac.signal },
+          { responseConstraint: SCHEMA, omitResponseConstraintInput: true, signal: ac.signal },
         ), Math.max(15000, ((info.endMs - info.startMs) || 0) * 4), ac);
         timeouts = 0;
         const { language, transcript } = JSON.parse(raw);
         const text = (transcript || '').trim();
         const lang = (language || '').toLowerCase().split(/[-_]/)[0];
-        if (!text || NOISE.test(text)) return;
+        if (!text || NOISE.test(text) || ECHO.test(text)) return;
         if (!plausible(text, info.voicedMs) || (lang && !HEARD.includes(lang))) {
           stats.dropped++;
           tell();
@@ -193,7 +195,7 @@
       onState({ state: 'stopped', message: reason || '' });
     }
 
-    onState({ state: 'listening' });
+    onState({ state: 'listening', engine: 'nano' });
     return {
       stop,
       setOptions(next) {

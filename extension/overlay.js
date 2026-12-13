@@ -24,8 +24,6 @@
   // the languages above; which ones is checked at runtime.
   const SR = self.SpeechRecognition || self.webkitSpeechRecognition;
   const speechLangs = new Map(); // language -> 'available' | 'downloadable' | 'downloading'
-  const listNames = (codes) => codes.map(nameOf).join(', ').replace(/, ([^,]*)$/, ' and $1');
-  const heardNames = () => listNames(speechLangs.size ? [...speechLangs.keys()] : HEARD);
   const SIZES = [14, 15, 17, 19, 22, 26];
   const CHUNK_CHARS = 170;
   const MIN_W = 280;
@@ -163,8 +161,7 @@
   ui.emptySteps = h('ol');
   ui.pastLink = h('button', { class: 'link', type: 'button', text: 'Past meetings' });
   ui.empty = h('div', { class: 'empty' }, ui.emptyTitle, ui.emptySteps,
-    h('p', { text: 'Everything runs on this computer. Nothing is sent anywhere and it costs nothing.' }),
-    h('p', {}, 'Transcripts of your last 10 meetings stay on this computer only. You can read or delete them in ', ui.pastLink, '.'));
+    h('p', { class: 'fine' }, 'Runs on this computer: nothing is sent anywhere. Your last 10 meetings stay here, in ', ui.pastLink, '.'));
   ui.turns = h('ol', { class: 'turns', 'aria-live': 'polite' });
   ui.feed = h('div', { class: 'feed', 'aria-label': 'Translated speech' }, ui.empty, ui.turns);
   ui.jump = h('button', { class: 'jump', type: 'button', text: 'Latest', hidden: true });
@@ -180,7 +177,7 @@
   ui.copy = h('button', { class: 'ghost', type: 'button', text: 'Copy', title: 'Copy the conversation' });
   ui.save = h('button', { class: 'ghost', type: 'button', text: 'Save', title: 'Save the conversation as a .txt file' });
   ui.foot = h('div', { class: 'foot' },
-    h('label', { class: 'check' }, ui.showOriginal, 'Original'),
+    h('label', { class: 'check', title: 'Show what was said and the translation, the same size' }, ui.showOriginal, 'Both languages'),
     h('div', { class: 'tools' }, ui.sumBtn, ui.copy, ui.save, ui.more));
 
   // Summary panel: covers the conversation until closed (Escape or the close button).
@@ -232,6 +229,11 @@
   let audioTurn = null;
   let audioSeq = 0;
   let audioGen = 0; // bumped on every start, so news from an older start is ignored
+  let engine = null; // 'live' (Chrome's recogniser, under a second) or 'nano' (Gemini Nano, seconds late)
+  let engineWhy = ''; // why the live recogniser did not start, when Nano took over
+  // Who the meeting's own captions say is talking, to name lines heard from the audio.
+  let capSpeaker = { name: '', at: 0 };
+  const speakerNow = () => (Date.now() - capSpeaker.at < 6000 ? capSpeaker.name : '');
 
   const turns = new Map(); // id -> turn { id, speaker, text, lang, final, chunks: [] }
   const translators = new Map(); // "src>tgt" -> Promise<Translator>
@@ -271,8 +273,8 @@
   }
 
   function applyBox() {
-    if (pipWindow) return;
     ui.win.classList.toggle('strip-mode', strip);
+    if (pipWindow) return;
     if (strip) return applyStrip();
     clampBox();
     Object.assign(ui.win.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
@@ -302,6 +304,7 @@
     closePanels();
     store.set({ [VIEW_KEY]: on ? 'strip' : 'window' });
     applyBox();
+    if (pipWindow) fitPip();
     paintStrip();
     (on ? ui.stripExit : ui.stripBtn).focus();
   }
@@ -396,7 +399,9 @@
       return;
     }
     try {
-      pipWindow = await documentPictureInPicture.requestWindow({ width: box.w, height: box.min ? 480 : box.h });
+      pipWindow = await documentPictureInPicture.requestWindow(strip
+        ? { width: ui.win.offsetWidth || 640, height: 140 }
+        : { width: Math.max(MIN_W, box.pw || box.w), height: Math.max(MIN_H, box.ph || (box.min ? 480 : box.h)) });
     } catch (e) {
       pipWindow = null;
       setNotice(`Could not pop out: ${e.message || e}`);
@@ -412,6 +417,19 @@
     ui.pip.setAttribute('aria-label', 'Back to the meeting page');
     ui.pip.title = 'Back to the meeting page';
     doc.body.append(host);
+    const pw = pipWindow;
+    // Remember the size people drag the window to, for the next pop out.
+    let sizeTimer = null;
+    pw.addEventListener('resize', () => {
+      clearTimeout(sizeTimer);
+      sizeTimer = setTimeout(() => {
+        // Opening and closing pass through tiny sizes: only keep a size someone could use.
+        if (strip || pipWindow !== pw || pw.innerWidth < MIN_W || pw.innerHeight < MIN_H) return;
+        box.pw = pw.innerWidth;
+        box.ph = pw.innerHeight;
+        saveBox();
+      }, 400);
+    });
     pipWindow.addEventListener('pagehide', () => {
       pipWindow = null;
       // Closing is async: a copy stopped meanwhile must not come back to the page.
@@ -425,6 +443,17 @@
       if (stuckToBottom) toBottom();
     });
     if (stuckToBottom) toBottom();
+  }
+
+  // Popped out, the strip button shrinks the window to a caption bar and back. Chrome allows
+  // resizing only right after a click in that window, which is when this runs.
+  function fitPip() {
+    const w = pipWindow;
+    const chromeH = w.outerHeight - w.innerHeight;
+    try {
+      if (strip) w.resizeTo(Math.max(w.outerWidth, 560), chromeH + 112);
+      else w.resizeTo(Math.max(MIN_W, box.pw || box.w), chromeH + Math.max(MIN_H, box.ph || box.h));
+    } catch {}
   }
 
   // ---------- settings ----------
@@ -575,7 +604,7 @@
       const hint = src === 'sw' || tgt === 'sw' ? ` ${SWAHILI_TIME}` : '';
       const raw = await session.prompt(
         `Translate the ${nameOf(src)} meeting speech between the markers into ${nameOf(tgt)}. Keep names and numbers. Make it natural.${hint}\n<<<\n${text}\n>>>`,
-        { responseConstraint: { type: 'object', properties: { translation: { type: 'string' } }, required: ['translation'] } },
+        { omitResponseConstraintInput: true, responseConstraint: { type: 'object', properties: { translation: { type: 'string' } }, required: ['translation'] } },
       );
       return (JSON.parse(raw).translation || '').trim();
     } finally {
@@ -774,6 +803,7 @@
         if (prev && prev.isConnected) prev.after(c.el);
         else ui.turns.append(c.el);
         ui.empty.hidden = true;
+        ui.win.classList.add('has-lines');
       }
       const [meta, tr, orig, note] = c.el.children;
       const [lang, when, who] = meta.children;
@@ -913,7 +943,7 @@
     let steps;
     if (mode() === 'audio') {
       const map = {
-        listening: ['Listening', 'live'],
+        listening: [engine === 'nano' ? 'Listening, slower' : 'Listening', 'live'],
         starting: ['Starting', ''],
         'waiting-click': ['Needs one click', 'warn'],
         error: ['Not listening', 'warn'],
@@ -926,7 +956,10 @@
         steps = ["Click the Tafsiri icon in Chrome's toolbar (pin it from the puzzle-piece menu), or press Alt+Shift+T."];
       } else if (audioState === 'listening') {
         title = 'Listening';
-        steps = [speechLang() ? 'Translations appear as people speak.' : 'Translations appear a few seconds after someone speaks.'];
+        steps = [engine === 'nano'
+          ? `Gemini Nano is hearing this meeting, so lines come a few seconds after people speak.${engineWhy ? ` Chrome's faster recogniser did not start (${engineWhy}).` : ''}`
+          : 'Translations appear as people speak.'];
+        if (captions.known && !capSpeaker.name) steps.push("To see who is speaking, also turn on the meeting's captions.");
         // Proof of life, so "nothing happens" can be told apart from "nobody spoke".
         const st = audioStats;
         if (st && st.heard) {
@@ -936,7 +969,7 @@
         } else steps.push('No speech heard yet.');
       } else {
         title = 'Hear the meeting, translated';
-        steps = ['Pick your languages and press Start translating.', `Tafsiri listens to this tab, so captions are not needed. It understands ${heardNames()} speech.`];
+        steps = ['Pick your languages and press Start translating.', 'Tafsiri listens to this tab, so captions are not needed.'];
       }
     } else {
       const { state, platform } = readerStatus;
@@ -973,7 +1006,7 @@
       return;
     }
     if (settings.from === 'auto' || sameLang(settings.from, settings.to)) {
-      setNotice('');
+      setNotice(settings.from === 'auto' ? '' : `Both are ${nameOf(settings.to)}, so Tafsiri will only write down what is said. Pick another language under Translate into to translate it.`, 'info');
       ui.start.disabled = false;
       return;
     }
@@ -998,6 +1031,7 @@
       renderStatus();
       return;
     }
+    if (msg.type === 'caption' && msg.speaker) capSpeaker = { name: msg.speaker, at: Date.now() };
     if (!running || mode() !== 'captions') return;
     const id = `c${msg.id}`;
     if (msg.type === 'caption') {
@@ -1040,6 +1074,7 @@
       // The recogniser counts from 1 again on every start, so keep each start's lines apart.
       const id = `s${audioGen}.${line.key}`;
       const turn = turns.get(id) || newTurn(id, { heardLang: line.lang || null });
+      if (!turn.speaker) turn.speaker = speakerNow();
       turn.text = line.text;
       turn.final = !!line.final;
       paint(turn);
@@ -1048,14 +1083,15 @@
       return;
     }
     const lang = line.lang || null;
-    const joins = audioTurn && turns.has(audioTurn.id) && line.startMs - audioTurn.endMs < 1500 && audioTurn.heardLang === lang && audioTurn.text.length < 700;
+    const who = speakerNow();
+    const joins = audioTurn && turns.has(audioTurn.id) && line.startMs - audioTurn.endMs < 1500 && audioTurn.heardLang === lang && audioTurn.speaker === who && audioTurn.text.length < 700;
     if (joins) {
       // A sentence cut in two by a pause: "the launch" + "Plan for..." reads "the launch plan for...".
       const midSentence = !/[.!?\u3002\uff01\uff1f]$/.test(audioTurn.text);
       const next = midSentence && /^[A-Z][a-z]/.test(line.text) ? line.text[0].toLowerCase() + line.text.slice(1) : line.text;
       audioTurn.text = `${audioTurn.text} ${next}`;
     } else {
-      audioTurn = newTurn(`a${++audioSeq}`, { heardLang: lang });
+      audioTurn = newTurn(`a${++audioSeq}`, { heardLang: lang, speaker: who });
       audioTurn.text = line.text;
     }
     audioTurn.endMs = line.endMs;
@@ -1070,7 +1106,11 @@
     if (msg.state === 'listening') {
       if (!running || mode() !== 'audio') return;
       audioState = 'listening';
+      if (msg.engine) engine = msg.engine;
       setNotice('');
+    } else if (msg.state === 'fallback') {
+      engine = 'nano';
+      engineWhy = msg.message || '';
     } else if (msg.state === 'warn') {
       setNotice(msg.message, 'info');
       return;
@@ -1126,6 +1166,8 @@
     renderStatus();
     const gen = ++audioGen;
     audioStats = null;
+    engine = null;
+    engineWhy = '';
     let res;
     try {
       res = await chrome.runtime.sendMessage({ type: 'audio-start', gen, ...audioOptions() });
@@ -1178,7 +1220,7 @@
       const input = fitInput(text, session.inputQuota);
       const raw = await session.prompt(
         `Below is a meeting transcript. In ${nameOf(out)}, list the key points, then the action items (who does what, and by when if said). Short plain sentences. Use only what the transcript says.\n<<<\n${input}\n>>>`,
-        { responseConstraint: { type: 'object', properties: { keyPoints: { type: 'array', items: { type: 'string' } }, actionItems: { type: 'array', items: { type: 'string' } } }, required: ['keyPoints', 'actionItems'] } },
+        { omitResponseConstraintInput: true, responseConstraint: { type: 'object', properties: { keyPoints: { type: 'array', items: { type: 'string' } }, actionItems: { type: 'array', items: { type: 'string' } } }, required: ['keyPoints', 'actionItems'] } },
       );
       const r = JSON.parse(raw);
       return { points: r.keyPoints || [], actions: r.actionItems || [], partial: input.length < text.length };
@@ -1454,6 +1496,7 @@
     recentEls = [];
     ui.turns.textContent = '';
     ui.empty.hidden = false;
+    ui.win.classList.remove('has-lines');
     ui.jump.hidden = true;
   });
 

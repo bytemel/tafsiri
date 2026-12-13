@@ -24,12 +24,22 @@ async function start({ streamId, tabId, gen, spokenHint, lang }) {
     };
     // Chrome's live speech recogniser when it has this language's pack; Gemini Nano otherwise.
     let listener = null;
-    if (lang && (await TafsiriSpeech.speechAvailability(lang)) === 'available') {
-      try {
-        listener = await TafsiriSpeech.startStreaming(st.stream, { lang, ...handlers });
-      } catch {}
+    let why = '';
+    if (lang) {
+      const a = await TafsiriSpeech.speechAvailability(lang);
+      if (a === 'available') {
+        try {
+          listener = await TafsiriSpeech.startStreaming(st.stream, { lang, ...handlers });
+        } catch (e) {
+          why = (e && e.message) || String(e);
+        }
+      } else why = `its speech pack is ${a} here`;
     }
-    if (!listener) listener = await TafsiriListener.startListening(st.stream, { workletUrl: chrome.runtime.getURL('audio-worklet.js'), spokenHint, ...handlers });
+    if (!listener) {
+      listener = await TafsiriListener.startListening(st.stream, { workletUrl: chrome.runtime.getURL('audio-worklet.js'), spokenHint, ...handlers });
+      // Never fall back to the slow path in silence: the overlay shows why.
+      if (why) report(st, { type: 'audio-state', state: 'fallback', message: why });
+    }
     // A stop that arrived while the model was loading wins.
     if (current !== st) {
       listener.stop();
