@@ -170,8 +170,9 @@
 
     const seg = createSegmenter({
       sampleRate: ctx.sampleRate,
-      maxMs: 5000,
-      endSilenceMs: 500,
+      // Shorter pieces reach Nano sooner (5 s pieces left lines 5 to 9 s late on a real call).
+      maxMs: 3000,
+      endSilenceMs: 350,
       onSegment: (samples, info) => {
         stats.heard++;
         tell();

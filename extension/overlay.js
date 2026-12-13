@@ -215,6 +215,7 @@
   let strip = false;
   const stripBox = { x: null, y: null };
   let stopped = false; // set when a newer copy of this script takes over the page
+  let picked = false; // languages were chosen before, so one icon click can start at once
 
   // Gemini Nano, Chrome's on-device model: hears audio and translates languages the translator lacks.
   const nano = { audio: 'unavailable', text: 'unavailable' };
@@ -507,7 +508,10 @@
     ui.modeCaptions.title = "Read the meeting's own captions. Turn them on in the meeting.";
   }
 
-  const saveSettings = () => store.set({ settings: { ...settings } });
+  const saveSettings = () => {
+    picked = true;
+    store.set({ settings: { ...settings } });
+  };
 
   // ---------- translation ----------
 
@@ -727,7 +731,7 @@
     // While words keep coming, translate every so often instead of waiting for a pause, so the
     // translation keeps up with the speaker. Nano is slower, so give it longer.
     if (delay == null && turn.timer) return;
-    const wait = delay ?? (turn.engine === 'nano' ? 900 : 300);
+    const wait = delay ?? (turn.engine === 'nano' ? 900 : 150);
     clearTimeout(turn.timer);
     turn.timer = setTimeout(() => {
       turn.timer = null;
@@ -952,8 +956,8 @@
       [text, tone] = map[audioState] || map.off;
       ui.status.title = audioState === 'listening' && audioStats ? `Heard ${audioStats.heard}, written ${audioStats.written}, left out ${audioStats.dropped}` : '';
       if (audioState === 'waiting-click') {
-        title = 'One click to let Tafsiri hear this tab';
-        steps = ["Click the Tafsiri icon in Chrome's toolbar (pin it from the puzzle-piece menu), or press Alt+Shift+T."];
+        title = 'One click on the Tafsiri icon starts it';
+        steps = ["Chrome lets an extension hear a tab only after you click its icon in the toolbar, even when it is pinned and this window is open. It is a Chrome privacy rule.", 'Click the Tafsiri icon once, or press Alt+Shift+T. After that, Start works by itself in this tab until you reload it.'];
       } else if (audioState === 'listening') {
         title = 'Listening';
         steps = [engine === 'nano'
@@ -1123,7 +1127,7 @@
       }
     } else if (msg.state === 'error') {
       audioState = msg.code === 'needs-click' ? 'waiting-click' : 'error';
-      if (msg.code === 'needs-click') setNotice('Chrome needs one click on the Tafsiri icon before it lets Tafsiri hear this tab. Click it in the toolbar, or press Alt+Shift+T.', 'info');
+      if (msg.code === 'needs-click') setNotice('Click the Tafsiri icon in the toolbar once (or press Alt+Shift+T) and it starts hearing this tab.', 'info');
       else if (msg.code === 'no-nano') {
         nano.audio = 'unavailable';
         setNotice("Gemini Nano is not available on this computer, so Tafsiri can't hear audio here. Switched to reading captions.");
@@ -1608,7 +1612,14 @@
         sendResponse({ wantAudio: true, gen: ++audioGen, ...audioOptions() });
         return;
       }
-      if (pipWindow) {
+      // Not listening yet: the click itself is Chrome's permission, so open and start right away
+      // when the languages were picked before and nothing needs a download (that needs a click inside).
+      const ready = mode() === 'audio' && picked && !ui.start.disabled
+        && (speechLang() ? speechLangs.get(speechLang()) === 'available' : nano.audio === 'available');
+      if (!running && ready) {
+        show({ minimised: false });
+        start();
+      } else if (pipWindow) {
         hide();
         pipWindow.close();
       } else if (open && (strip || !box.min)) hide();
@@ -1667,6 +1678,7 @@
 
   Promise.all([store.get(['settings', 'box', 'stripBox', HIDDEN_KEY, VIEW_KEY]), probeNano(), probeSpeech()]).then(async ([saved]) => {
     if (stopped) return;
+    picked = !!saved.settings;
     Object.assign(settings, saved.settings || {});
     Object.assign(box, saved.box || {});
     Object.assign(stripBox, saved.stripBox || {});
